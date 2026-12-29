@@ -15,13 +15,7 @@ jobs:
       - name: Ambil kode Metrolist (rilis terbaru)
         run: |
           URL=https://github.com/MetrolistGroup/Metrolist.git
-          TAG=$(curl -fsSL https://api.github.com/repos/MetrolistGroup/Metrolist/releases/latest | python3 -c "import sys,json;print(json.load(sys.stdin)['tag_name'])" 2>/dev/null || true)
-          echo "Tag rilis terbaru: ${TAG:-tidak ditemukan, pakai main}"
-          if [ -n "$TAG" ]; then
-            git clone --depth 1 --branch "$TAG" "$URL" src || { rm -rf src; git clone --depth 1 "$URL" src; }
-          else
-            git clone --depth 1 "$URL" src
-          fi
+          git clone --depth 1 --branch v14.2.1 "$URL" src
           cd src
           git submodule update --init --recursive
           git log -1 --format="Commit: %h %s"
@@ -36,6 +30,7 @@ jobs:
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
             keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          [ -f repo/app/tunely.keystore ] && cp repo/app/tunely.keystore "$HOME/.android/debug.keystore"
           cp "$HOME/.android/debug.keystore" src/androidApp/persistent-debug.keystore
           cp "$HOME/.android/debug.keystore" src/persistent-debug.keystore
       - name: Salin gambar Tunely
@@ -608,8 +603,8 @@ jobs:
               wr(p, s.replace(old, new, 1))
           A = 'androidApp/'
           G = A + 'build.gradle.kts'
-          sub1(G, 'manifestPlaceholders["appLabel"] = "Metrolist KMP Debug"', 'manifestPlaceholders["appLabel"] = "Tunely"')
-          sub1(G, 'manifestPlaceholders["appLabel"] = "Metrolist"', 'manifestPlaceholders["appLabel"] = "Tunely"')
+          sub1(G, 'manifestPlaceholders["appLabel"] = "@string/app_name_debug"', 'manifestPlaceholders["appLabel"] = "Tunely"')
+          sub1(G, 'manifestPlaceholders["appLabel"] = "@string/app_name"', 'manifestPlaceholders["appLabel"] = "Tunely"')
           pat = re.compile(r'(<string\s+name="([^"]+)"[^>]*>)(.*?)(</string>)', re.S)
           def fix(m):
               n, v = m.group(2), m.group(3)
@@ -647,7 +642,7 @@ jobs:
               ('extraLarge = RoundedCornerShape(32.dp)', 'extraLarge = RoundedCornerShape(24.dp)'),
               ('val CardShape = RoundedCornerShape(20.dp)', 'val CardShape = RoundedCornerShape(14.dp)'),
               ('val BottomSheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)', 'val BottomSheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)'),
-              ('val AlbumArtShape get() = RoundedCornerShape(uiEnhanced(16.dp, 32.dp))', 'val AlbumArtShape get() = RoundedCornerShape(uiEnhanced(10.dp, 16.dp))'),
+              ('private val EnhancedAlbumArtShape = RoundedCornerShape(32.dp)', 'private val EnhancedAlbumArtShape = RoundedCornerShape(16.dp)'),
           ]:
               sub1(SH, old, new)
           sub1(A + 'src/main/kotlin/com/metrolist/android/ui/screens/settings/AboutScreen.kt', 'fun AndroidAboutScreen(', 'internal fun AndroidMetrolistAboutScreen(')
@@ -671,6 +666,49 @@ jobs:
           SU = 'shared/src/commonMain/kotlin/com/metrolist/shared/ui/utils/ShapeUtils.kt'
           sub1(SU, '    outer: Dp = 20.dp,\n    inner: Dp = 5.dp,', '    outer: Dp = 16.dp,\n    inner: Dp = 2.dp,')
           print('semua perubahan kode berhasil')
+          PY
+      - name: Tambah Wrapped Tunely
+        run: |
+          cd src
+          python3 - <<'PY'
+          def sub(p, o, n):
+              s = open(p, encoding='utf-8').read()
+              if o not in s: raise SystemExit('GAGAL Wrapped: ' + o[:80])
+              open(p, 'w', encoding='utf-8').write(s.replace(o, n, 1))
+          U = 'shared/src/commonMain/kotlin/com/metrolist/shared/ui/'
+          W = U + 'wrapped/WrappedScreen.kt'
+          sub(W, '    val decade: Int,\n)', '    val decade: Int,\n    val eras: List<Pair<Int, Int>>,\n)')
+          sub(W, '        decade = dominantDecade,\n', '        decade = dominantDecade,\n        eras = decadeWeights.entries.sortedByDescending { it.value }.take(4)\n            .map { it.key to (it.value / totalWeight * 100).roundToInt() },\n')
+          sub(W, 'WrappedListeningAge(checkNotNull(listeningAge), palette,', 'WrappedListeningAge(checkNotNull(listeningAge), snapshot.songs, palette,')
+          sub(W, '    data: ListeningAgeData,\n    palette: WrappedPalette,', '    data: ListeningAgeData,\n    songs: List<com.metrolist.shared.db.HistoryStatGroup>,\n    palette: WrappedPalette,')
+          sub(W, 'data.averageYear, data.decade),\n        modifier = Modifier.fillMaxWidth().wrappedEntrance(visible, motionEnabled, 3),\n        style = MaterialTheme.typography.bodyLarge,\n        color = palette.ink,\n    )\n', 'data.averageYear, data.decade),\n        modifier = Modifier.fillMaxWidth().wrappedEntrance(visible, motionEnabled, 3),\n        style = MaterialTheme.typography.bodyLarge,\n        color = palette.ink,\n    )\n    Text(\n        text = "Julukan lu: " + tunelyPersona(data, songs),\n        modifier = Modifier.fillMaxWidth().wrappedEntrance(visible, motionEnabled, 4),\n        style = MaterialTheme.typography.headlineSmall,\n        color = palette.ink,\n    )\n    Text(\n        text = data.eras.joinToString("\\n") { "Lagu ${it.first}-an: ${it.second}%" },\n        modifier = Modifier.fillMaxWidth().wrappedEntrance(visible, motionEnabled, 5),\n        style = MaterialTheme.typography.bodyLarge,\n        color = palette.ink,\n    )\n')
+          open(W, 'a', encoding='utf-8').write("""
+          private val dangdutWords = listOf(
+              "dangdut", "koplo", "rhoma irama", "elvy sukaesih", "via vallen", "nella kharisma", "happy asmara",
+              "denny caknan", "didi kempot", "ayu ting ting", "inul", "adella", "new pallapa", "ndx aka",
+          )
+
+          /** Dangdut ditebak dari judul dan nama artis, karena data genre tidak tersedia. */
+          private fun tunelyPersona(data: ListeningAgeData, songs: List<com.metrolist.shared.db.HistoryStatGroup>): String {
+              val total = songs.sumOf { it.playTimeMs }
+              val dangdut = songs.filter { song ->
+                  val text = (song.title + " " + song.artists + " " + song.artistNamesJson.orEmpty()).lowercase()
+                  dangdutWords.any { it in text }
+              }.sumOf { it.playTimeMs }
+              return when {
+                  total > 0 && dangdut * 100 / total >= 35 -> "Sultan Dangdut"
+                  data.decade >= 2020 -> "Anak Gen Z"
+                  data.decade >= 2010 -> "Generasi Galau 2010-an"
+                  data.decade >= 2000 -> "Anak Warnet 2000-an"
+                  data.decade >= 1990 -> "Jiwa 90-an"
+                  else -> "Jiwa Nostalgia"
+              }
+          }
+          """)
+          # Tombol Wrapped selalu ada; selama Januari yang ditampilkan tahun sebelumnya.
+          sub(U + 'screens/StatisticsScreen.kt', '(today.month == Month.DECEMBER && today.day >= 3) || (today.month == Month.JANUARY && today.day == 1)', 'true')
+          sub(W, 'val end = if (today.dayOfYear == 1) today.minus(1, DateTimeUnit.DAY) else today', 'val end = if (today.dayOfYear <= 31) today.minus(today.dayOfYear, DateTimeUnit.DAY) else today')
+          print('Wrapped Tunely terpasang')
           PY
       - name: Build APK
         run: |
